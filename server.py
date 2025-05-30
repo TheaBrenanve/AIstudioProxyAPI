@@ -1493,7 +1493,7 @@ async def _wait_for_response_completion( # Renamed parameters for clarity from o
     consecutive_empty_input_submit_disabled_count = 0
     
     while True:
-        if await check_client_disconnected_func(current_chat_id, req_id): # Use current_chat_id if needed by func
+        if check_client_disconnected_func(current_chat_id, req_id): # Use current_chat_id if needed by func
             logger.info(f"[{req_id}] (WaitV2) 客户端断开连接，中止等待。")
             return False
 
@@ -1529,7 +1529,7 @@ async def _wait_for_response_completion( # Renamed parameters for clarity from o
             logger.warning(f"[{req_id}] (WaitV2) 检查 Spinner 可见性时发生意外错误: {e_spinner_check}")
             spinner_is_currently_visible = False # Assume not visible on error
 
-        if await check_client_disconnected_func(current_chat_id, req_id): return False
+        if check_client_disconnected_func(current_chat_id, req_id): return False
 
         # --- Primary Conditions: Input Empty & Submit Disabled ---
         is_input_empty = await prompt_textarea_locator.input_value() == ""
@@ -1539,7 +1539,7 @@ async def _wait_for_response_completion( # Renamed parameters for clarity from o
         except TimeoutError:
             logger.warning(f"[{req_id}] (WaitV2) 检查提交按钮是否禁用超时。为本次检查假定其未禁用。")
         
-        if await check_client_disconnected_func(current_chat_id, req_id): return False
+        if check_client_disconnected_func(current_chat_id, req_id): return False
 
         if is_input_empty and is_submit_disabled:
             consecutive_empty_input_submit_disabled_count += 1
@@ -1559,7 +1559,7 @@ async def _wait_for_response_completion( # Renamed parameters for clarity from o
                 except TimeoutError:
                     if DEBUG_LOGS_ENABLED: logger.debug(f"[{req_id}] (WaitV2) 检查编辑按钮可见性超时 (在Spinner检查后)。")
                 
-                if await check_client_disconnected_func(current_chat_id, req_id): return False
+                if check_client_disconnected_func(current_chat_id, req_id): return False
 
                 # Heuristic: If primary conditions (empty input, disabled submit) AND hidden spinner persist
                 if consecutive_empty_input_submit_disabled_count >= 3: # e.g., for ~1.5s (3 * 0.5s polling)
@@ -1805,6 +1805,9 @@ async def use_stream_response() -> AsyncGenerator[Any, None]:
 
         time.sleep(0.1)
 async def clear_stream_queue():
+    if STREAM_QUEUE is None:
+        logger.info("流队列未初始化或已被禁用，跳过清空操作。")
+        return
     while True:
         try:
             data_chunk = await asyncio.to_thread(STREAM_QUEUE.get_nowait)
@@ -1883,9 +1886,14 @@ async def _process_request_refactored(
                 if not result_future.done(): result_future.set_exception(HTTPException(status_code=500, detail=f"[{req_id}] Internal disconnect checker error: {e}"))
                 break
     disconnect_check_task = asyncio.create_task(check_disconnect_periodically())
-    def check_client_disconnected(msg_prefix=""):
+    def check_client_disconnected(*args):
+        msg_to_log = ""
+        if len(args) == 1 and isinstance(args[0], str):
+            msg_to_log = args[0]
+
         if client_disconnected_event.is_set():
-            logger.info(f"[{req_id}] {msg_prefix}检测到客户端断开连接事件。")
+            # req_id is from the outer scope of _process_request_refactored
+            logger.info(f"[{req_id}] {msg_to_log}检测到客户端断开连接事件。")
             raise ClientDisconnectedError(f"[{req_id}] Client disconnected event set.")
         return False
     try:
